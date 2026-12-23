@@ -243,6 +243,7 @@ static const CheckasmTest tests[] = {
     #endif
     #if CONFIG_VVC_DECODER
         { "vvc_alf", checkasm_check_vvc_alf },
+        { "vvc_itx", checkasm_check_vvc_itx },
         { "vvc_mc",  checkasm_check_vvc_mc  },
         { "vvc_pred", checkasm_check_vvc_pred },
         { "vvc_sao", checkasm_check_vvc_sao },
@@ -296,6 +297,9 @@ static const CheckasmTest tests[] = {
     #endif
     #if CONFIG_PP7_FILTER
         { "vf_pp7", checkasm_check_vf_pp7 },
+    #endif
+    #if CONFIG_PULLUP_FILTER
+        { "vf_pullup", checkasm_check_vf_pullup },
     #endif
     #if CONFIG_THRESHOLD_FILTER
         { "vf_threshold", checkasm_check_vf_threshold },
