@@ -8566,6 +8566,69 @@ addroi=0:0:100:ih:+1/5
 @end example
 @end itemize
 
+@section alphableed
+
+Propagate RGB color information from visible pixels into transparent regions of
+an RGBA image. This is useful for preventing edge artifacts when images with
+straight alpha transparency are scaled or resampled, and the color of a pixel
+with zero alpha is sampled.
+
+The filter uses iterative color propagation. In each iteration, pixels without
+color information are assigned the alpha-weighted average RGB color of their
+already-filled neighbors. The alpha values of the original pixels are used as
+initial weights.
+
+Only RGB color information is propagated. The original alpha channel
+is preserved by default.
+
+The filter accepts the following options:
+
+@table @option
+
+@item radius
+Set the maximum number of bleeding iterations. Each iteration propagates color
+information by one pixel from the already-filled region. A value of zero
+disables propagation. Default is @code{4}. Allowed range is from @code{0} to
+@code{256}.
+
+@item threshold
+Set the normalized alpha threshold for selecting color seeds. Pixels with alpha
+at or below this value are treated as uncolored and can receive propagated
+color. Default is @code{0.01}. Allowed range is from @code{0.0} to @code{1.0}.
+
+@item reset_alpha
+If enabled, set the alpha component to zero for pixels whose original alpha is
+at or below @option{threshold}. This applies whether or not the pixel receives
+propagated color. Disabled by default.
+
+@item fill_color
+Set the RGBA color used to fill pixels that remain unfilled after all bleeding
+iterations have completed. Useful for unifying all different transparent colors
+to a single color in order to improve the compressability of the color planes.
+
+The color is specified using the standard FFmpeg color syntax. If not
+specified, remaining pixels are left unchanged.
+
+The alpha component of this color is always applied as specified and is not
+affected by @option{reset_alpha}.
+
+@end table
+
+@subsection Examples
+
+@itemize
+
+@item
+Clear alpha of pixels below the default threshold and also fill regions that
+remain unfilled after propagation with fully transparent black:
+
+@example
+ffmpeg -i input.png -vf alphableed=reset_alpha=1:fill_color=black@@0 output.png
+@end example
+
+@end itemize
+
+
 @section alphaextract
 
 Extract the alpha component from the input as a grayscale video. This
@@ -10853,12 +10916,12 @@ It accepts the following parameters:
 @item w, out_w
 The width of the output video. It defaults to @code{iw}.
 This expression is evaluated during the filter configuration, when the
-@samp{w} or @samp{out_w} command is sent, or when the input frame size changes.
+@samp{w} or @samp{out_w} command is sent, or when the input size changes.
 
 @item h, out_h
 The height of the output video. It defaults to @code{ih}.
 This expression is evaluated during the filter configuration, when the
-@samp{h} or @samp{out_h} command is sent, or when the input frame size changes.
+@samp{h} or @samp{out_h} command is sent, or when the input size changes.
 
 @item x
 The horizontal position, in the input video, of the left edge of the output
@@ -10892,7 +10955,9 @@ each new frame.
 
 @item in_w
 @item in_h
-The input width and height.
+The input width and height. For a hardware frame that is already cropped,
+they are the size of the visible part, and @var{x} and @var{y} are
+relative to it. A command uses the visible size of the last frame.
 
 @item iw
 @item ih
@@ -26022,8 +26087,17 @@ Set if input video is flipped horizontally/vertically. Boolean values.
 @item in_trans
 Set if input video is transposed. Boolean value, by default disabled.
 
+The default output size and @option{id_fov} use the size of the input after
+undoing the transpose.
+
 @item out_trans
 Set if output video needs to be transposed. Boolean value, by default disabled.
+
+@option{w} and @option{h} set the transposed size, the field of view options
+apply before the transpose.
+
+When exactly one of @option{in_trans} and @option{out_trans} is enabled,
+the output sample aspect ratio is the inverse of the input sample aspect ratio.
 
 @item h_offset
 @item v_offset
@@ -27501,6 +27575,10 @@ first/second/third/fourth component of first input.
 Return the value of the pixel at location (@var{x},@var{y}) of the
 first/second/third/fourth component of second input.
 @end table
+
+When slice threading is active, each slice has its own expression state.
+Set @code{threads=1} on @code{xfade} if the expression needs a single shared
+state across all pixels.
 @end table
 
 @subsection Examples

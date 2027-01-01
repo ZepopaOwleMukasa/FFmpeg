@@ -751,6 +751,7 @@ SHLIBOBJS                                += log2_tab.o to_upper4.o \
                                             golomb_tab.o h2645_parse.o \
                                             lcevctab.o
 SHLIBOBJS-$(CONFIG_ISO_MEDIA)            += mpegaudiotabs.o
+SHLIBOBJS-$(CONFIG_CAF_DEMUXER)          += opus_frame_duration_tab.o
 SHLIBOBJS-$(CONFIG_FLV_MUXER)            += mpeg4audio_sample_rates.o
 SHLIBOBJS-$(CONFIG_IMAGE_JPEGXL_PIPE_DEMUXER)    += jpegxl_parse.o
 SHLIBOBJS-$(CONFIG_JNI)                  += ffjni.o
@@ -809,10 +810,12 @@ TESTPROGS-$(CONFIG_NETWORK)              += noproxy
 TESTPROGS-$(CONFIG_SRTP)                 += srtp
 TESTPROGS-$(CONFIG_IMF_DEMUXER)          += imf
 TESTPROGS-$(CONFIG_LIBSSH_PROTOCOL)      += libssh
-TESTPROGS-$(CONFIG_MP3_MUXER)            += id3v2enc id3v2chap
+TESTPROGS-$(CONFIG_MP3_MUXER)            += id3v2enc
 TESTPROGS-$(CONFIG_AU_MUXER)             += auenc
 TESTPROGS-$(CONFIG_MPEGTS_DEMUXER)       += mpegts_probe
 TESTPROGS-$(CONFIG_OGG_MUXER)            += ogg_pages
+
+TESTOBJS  = id3v2chap.o
 
 TOOLS     = aviocat                                                     \
             ismindex                                                    \
@@ -821,3 +824,5 @@ TOOLS     = aviocat                                                     \
             seek_print                                                  \
             sidxindex                                                   \
             venc_data_dump
+
+$(SUBDIR)tests/id3v2enc$(EXESUF): $(SUBDIR)tests/id3v2chap.o

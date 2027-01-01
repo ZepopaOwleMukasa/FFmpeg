@@ -153,12 +153,12 @@ typedef struct V360Context {
     float ih_fov, iv_fov, id_fov;
     float flat_range[2];
     float iflat_range[2];
+    double equisolid_range[2];
 
     float rot_quaternion[2][4];
 
     float output_mirror_modifier[3];
 
-    int in_width, in_height;
     int out_width, out_height;
 
     int pr_width[AV_VIDEO_MAX_PLANES], pr_height[AV_VIDEO_MAX_PLANES];

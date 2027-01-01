@@ -161,12 +161,12 @@ typedef struct H264Picture {
     /// RefStruct reference; its pointee is shared between decoding threads.
     atomic_int *decode_error_flags;
 
-    int gray;
+    int gray;               ///< whether the picture is gray, or depends on gray references
 } H264Picture;
 
 typedef struct H264Ref {
     uint8_t *data[3];
-    int linesize[3];
+    ptrdiff_t linesize[3];
 
     int reference;
     int poc;
@@ -583,6 +583,7 @@ typedef struct H264Context {
     } sps_history;
 
     int enable_er;
+    int disable_row_progress;
     ERContext er;
     int16_t *dc_val_base;
 
@@ -595,7 +596,7 @@ typedef struct H264Context {
     struct AVRefStructPool *decode_error_flags_pool;
     int ref2frm[MAX_SLICES][2][64];     ///< reference to frame number lists, used in the loop filter, the first 2 are for -2,-1
 
-    int non_gray;                       ///< Did we encounter a intra frame after a gray gap frame
+    int intra_seen;                     ///< Whether an intra slice has been encountered since the last decoder flush
     int noref_gray;
     int skip_gray;
 } H264Context;
@@ -649,10 +650,10 @@ void ff_h264_pred_direct_motion(const H264Context *const h, H264SliceContext *sl
 
 void ff_h264_filter_mb_fast(const H264Context *h, H264SliceContext *sl, int mb_x, int mb_y,
                             uint8_t *img_y, uint8_t *img_cb, uint8_t *img_cr,
-                            unsigned int linesize, unsigned int uvlinesize);
+                            ptrdiff_t linesize, ptrdiff_t uvlinesize);
 void ff_h264_filter_mb(const H264Context *h, H264SliceContext *sl, int mb_x, int mb_y,
                        uint8_t *img_y, uint8_t *img_cb, uint8_t *img_cr,
-                       unsigned int linesize, unsigned int uvlinesize);
+                       ptrdiff_t linesize, ptrdiff_t uvlinesize);
 
 /*
  * o-o o-o

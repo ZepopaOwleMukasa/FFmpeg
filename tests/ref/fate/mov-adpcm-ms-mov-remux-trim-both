@@ -1,4 +1,4 @@
-7b37c92fa75422610e7278fe9e61047a *tests/data/fate/mov-adpcm-ms-mov-remux-trim-both.mov
+3ec6fdee15ae41f0bcbf76257ed630e5 *tests/data/fate/mov-adpcm-ms-mov-remux-trim-both.mov
 1755 tests/data/fate/mov-adpcm-ms-mov-remux-trim-both.mov
 #extradata 0:       32, 0x5ff30790
 #tb 0: 1/44100

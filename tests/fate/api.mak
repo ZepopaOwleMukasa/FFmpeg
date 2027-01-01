@@ -1,20 +1,28 @@
-FATE_API-$(CONFIG_VC1_PARSER) += fate-api-vc1-parser
-fate-api-vc1-parser: $(APITESTSDIR)/api-vc1-parser-test$(EXESUF)
-fate-api-vc1-parser: CMD = run $(APITESTSDIR)/api-vc1-parser-test$(EXESUF)
+FATE_API_AAC-$(CONFIG_AAC_DECODER)       += fate-api-aac
+FATE_API_AAC-$(CONFIG_AAC_FIXED_DECODER) += fate-api-aac_fixed
+FATE_API_AAC-$(CONFIG_AAC_LATM_DECODER)  += fate-api-aac_latm
+FATE_API-yes += $(FATE_API_AAC-yes)
+$(FATE_API_AAC-yes): $(APITESTSDIR)/api-aac-test$(EXESUF)
+$(FATE_API_AAC-yes): CMD = run $(APITESTSDIR)/api-aac-test$(EXESUF) $(@:fate-api-%=%)
+$(FATE_API_AAC-yes): CMP = null
+
+FATE_API_PARSER-$(CONFIG_AMR_PARSER) += fate-api-amr-parser
+FATE_API_PARSER-$(CONFIG_DRA_PARSER) += fate-api-dra-parser
+FATE_API_PARSER-$(CONFIG_VC1_PARSER) += fate-api-vc1-parser
+FATE_API-yes += $(FATE_API_PARSER-yes)
+$(FATE_API_PARSER-yes): $(APITESTSDIR)/api-parser-test$(EXESUF)
+$(FATE_API_PARSER-yes): CMD = run $(APITESTSDIR)/api-parser-test$(EXESUF) $(@:fate-api-%-parser=%)
+fate-api-dra-parser: CMP = null
+
+FATE_API-$(CONFIG_MPEG4_DECODER) += fate-api-mpeg4-vop-clock
+fate-api-mpeg4-vop-clock: $(APITESTSDIR)/api-mpeg4-vop-clock-test$(EXESUF)
+fate-api-mpeg4-vop-clock: CMD = run $(APITESTSDIR)/api-mpeg4-vop-clock-test$(EXESUF)
+fate-api-mpeg4-vop-clock: CMP = null
 
 FATE_API-$(call ALLYES, AC3_ENCODER AC3_DECODER EAC3_DECODER AC3_FIXED_DECODER) += fate-api-ac3-flush
 fate-api-ac3-flush: $(APITESTSDIR)/api-ac3-flush-test$(EXESUF)
 fate-api-ac3-flush: CMD = run $(APITESTSDIR)/api-ac3-flush-test$(EXESUF)
 fate-api-ac3-flush: CMP = null
-
-FATE_API-$(CONFIG_AMR_PARSER) += fate-api-amr-parser
-fate-api-amr-parser: $(APITESTSDIR)/api-amr-parser-test$(EXESUF)
-fate-api-amr-parser: CMD = run $(APITESTSDIR)/api-amr-parser-test$(EXESUF)
-
-FATE_API-$(CONFIG_DRA_PARSER) += fate-api-dra-parser
-fate-api-dra-parser: $(APITESTSDIR)/api-dra-parser-test$(EXESUF)
-fate-api-dra-parser: CMD = run $(APITESTSDIR)/api-dra-parser-test$(EXESUF)
-fate-api-dra-parser: CMP = null
 
 FATE_API-$(call ALLYES, LIBASTCENC_ENCODER LIBASTCENC_DECODER) += fate-api-astc-profile
 fate-api-astc-profile: $(APITESTSDIR)/api-astc-profile-test$(EXESUF)
@@ -154,6 +162,37 @@ fate-api-mov-subtitle-fragment: CMP = null
 FATE_API-$(call ALLYES, MP4_MUXER MOV_DEMUXER FILE_PROTOCOL) += fate-api-mov-unused-aac-stsd
 fate-api-mov-unused-aac-stsd: $(APITESTSDIR)/api-movenc-test$(EXESUF)
 fate-api-mov-unused-aac-stsd: CMD = run $(APITESTSDIR)/api-movenc-test$(EXESUF) -a $(TARGET_PATH)/tests/data/fate/api-mov-unused-aac-stsd.mp4
+
+FATE_API_BUFFERS-yes                        += frame-props frame-size full-queue params-audio \
+                                               params-invalid params-video refs requests \
+                                               samples unknown-layout
+FATE_API_BUFFERS-$(CONFIG_ARESAMPLE_FILTER) += sink-audio
+FATE_API_BUFFERS-$(CONFIG_EBUR128_FILTER)   += ebur128-push-eof
+FATE_API_BUFFERS-$(CONFIG_FPS_FILTER)       += eof-pts
+FATE_API_BUFFERS-$(CONFIG_NULL_FILTER)      += push
+FATE_API_BUFFERS-$(CONFIG_SCALE_FILTER)     += sink-video
+FATE_API_BUFFERS-$(CONFIG_TRIM_FILTER)      += status
+FATE_API_BUFFERS-$(CONFIG_DRAWBOX_FILTER)   += writable
+FATE_API_BUFFERS-$(call ALLYES, FPS_FILTER VFLIP_FILTER) += rejected
+FATE_API_BUFFERS = $(FATE_API_BUFFERS-yes:%=fate-api-filter-buffers-%)
+FATE_API-$(CONFIG_AVFILTER) += $(FATE_API_BUFFERS)
+$(FATE_API_BUFFERS): $(APITESTSDIR)/api-filter-buffers-test$(EXESUF)
+$(FATE_API_BUFFERS): CMD = run $(APITESTSDIR)/api-filter-buffers-test$(EXESUF) $(@:fate-api-filter-buffers-%=%)
+
+FATE_API-$(call ALLYES, MP4_MUXER MOV_DEMUXER FILE_PROTOCOL) += fate-api-movenc-saiz-limit
+fate-api-movenc-saiz-limit: $(APITESTSDIR)/api-movenc-test$(EXESUF)
+fate-api-movenc-saiz-limit: CMD = run $(APITESTSDIR)/api-movenc-test$(EXESUF) -e $(TARGET_PATH)/tests/data/fate/api-movenc-saiz-limit.mp4
+fate-api-movenc-saiz-limit: CMP = null
+
+FATE_API-$(call ALLYES, MP4_MUXER MOV_DEMUXER FILE_PROTOCOL) += fate-api-movenc-use-saiz-versions
+fate-api-movenc-use-saiz-versions: $(APITESTSDIR)/api-movenc-test$(EXESUF)
+fate-api-movenc-use-saiz-versions: CMD = run $(APITESTSDIR)/api-movenc-test$(EXESUF) -v $(TARGET_PATH)/tests/data/fate/api-movenc-use-saiz-versions.mp4
+fate-api-movenc-use-saiz-versions: CMP = null
+
+FATE_API-$(call ALLYES, MP4_MUXER MOV_DEMUXER FILE_PROTOCOL) += fate-api-movenc-h264-tail
+fate-api-movenc-h264-tail: $(APITESTSDIR)/api-movenc-test$(EXESUF)
+fate-api-movenc-h264-tail: CMD = run $(APITESTSDIR)/api-movenc-test$(EXESUF) -n $(TARGET_PATH)/tests/data/fate/api-movenc-h264-tail.mp4
+fate-api-movenc-h264-tail: CMP = null
 
 FATE_API-$(HAVE_THREADS) += fate-api-threadmessage
 fate-api-threadmessage: $(APITESTSDIR)/api-threadmessage-test$(EXESUF)

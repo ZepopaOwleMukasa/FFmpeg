@@ -29,7 +29,6 @@
  */
 
 #include <stdio.h>
-#include "libavutil/avassert.h"
 #include "libavutil/intreadwrite.h"
 #include "libavutil/mem.h"
 #include "libavformat/avio_internal.h"
@@ -475,6 +474,8 @@ static int ogg_read_page(AVFormatContext *s, int *sid, int probing)
         readout_buf = os->buf + os->bufpos;
     } else {
         readout_buf = av_malloc(size);
+        if (!readout_buf)
+            return AVERROR(ENOMEM);
     }
 
     ret = avio_read(bc, readout_buf, size);
@@ -1564,7 +1565,8 @@ static int ogg_read_seek2(AVFormatContext *s, int stream_index, int64_t min_ts,
         ff_rescale_interval(AV_TIME_BASE_Q, s->streams[stream_index]->time_base,
                             &min_ts, &ts, &max_ts);
     }
-    av_assert0(stream_index < ogg->nstreams);
+    if (stream_index >= ogg->nstreams)
+        return AVERROR(EINVAL);
 
     /* An input that cannot be repositioned is searched like one without a
      * size: by reading on. */

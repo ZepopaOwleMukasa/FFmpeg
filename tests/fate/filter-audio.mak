@@ -208,8 +208,44 @@ fate-filter-pan-channel-id-limit: CMD = run $(FFMPEG) -nostdin -hide_banner -f l
 fate-filter-pan-channel-id-limit: CMP = grep
 fate-filter-pan-channel-id-limit: REF = Input channel id 768
 
+# A 997 Hz stereo sine with amplitude A has a loudness of 20*log10(A) LUFS, so
+# loudnorm=I=X gives an amplitude of 10^(X/20). Samples within 0.1 dB of it become 0.
+LOUDNORM_SINE = aevalsrc=$(1)*sin(2*PI*997*t)|$(1)*sin(2*PI*997*t):s=192000:d=$(2)
+LOUDNORM_AMP  = pow(10\,($(1))/20)
+LOUDNORM_DIFF = aeval=not(lte(abs(val(ch)-$(LOUDNORM_AMP)*sin(2*PI*997*t))\,0.0115*$(LOUDNORM_AMP))):c=same,asetnsamples=192000:p=0
+# less than 3 s get one gain
+fate-filter-loudnorm-short:   CMD = framecrc -auto_conversion_filters -lavfi "$(call LOUDNORM_SINE,0.02,2),loudnorm=I=-23:TP=0,$(call LOUDNORM_DIFF,-23)"
+fate-filter-loudnorm-dynamic: CMD = framecrc -auto_conversion_filters -lavfi "$(call LOUDNORM_SINE,0.02,5),loudnorm=I=-23:TP=0,$(call LOUDNORM_DIFF,-23)"
+# TP is lower than I
+fate-filter-loudnorm-short-peak: CMD = framecrc -auto_conversion_filters -lavfi "$(call LOUDNORM_SINE,0.02,2),loudnorm=I=-5:TP=-9,$(call LOUDNORM_DIFF,-9)"
+# 6 dB louder after 8 s, the level ends up within LRA/2 of I
+fate-filter-loudnorm-range: CMD = framecrc -auto_conversion_filters -lavfi "$(call LOUDNORM_SINE,if(lt(t\,8)\,0.025\,0.05),16),loudnorm=I=-20:LRA=2:TP=0,atrim=start=12,aeval=0*gt(st(0\,if(mod(n\,19200)\,max(ld(0)\,abs(val(ch)))))\,0)+not(lte(abs(val(ch))\,$(call LOUDNORM_AMP,-18.9)))+eq(mod(n\,19200)\,19199)*lt(ld(0)\,$(call LOUDNORM_AMP,-21.1)):c=same,asetnsamples=192000:p=0"
+FATE_AFILTER-$(call FILTERFRAMECRC, AEVALSRC AEVAL ARESAMPLE ASETNSAMPLES ATRIM LOUDNORM) += $(addprefix fate-filter-loudnorm-, short dynamic short-peak range)
+
+# one channel alone is 3.01 dB quieter
+fate-filter-loudnorm-dual-mono: CMD = framecrc -auto_conversion_filters -lavfi "$(call LOUDNORM_SINE,0.05,2),pan=mono|c0=c0,loudnorm=I=-16:TP=0:dual_mono=1,$(call LOUDNORM_DIFF,-16);$(call LOUDNORM_SINE,0.05,2),pan=mono|c0=c0,loudnorm=I=-16:TP=0,$(call LOUDNORM_DIFF,-12.99)"
+# Bursts of whole periods, each has to reach TP without going over it. The right channel
+# stays at half of the left one if both get the same gain and nothing is clipped.
+fate-filter-loudnorm-limiter: CMD = framecrc -auto_conversion_filters -lavfi "aevalsrc=(0.03+0.6*between(mod(n\,76800)\,29952\,30335))*sin(2*PI*1000*t):s=192000:d=5,pan=stereo|c0=c0|c1=0.5*c0,loudnorm=I=-16:TP=-3,aeval=0*gt(st(0\,if(mod(n\,76800)\,max(ld(0)\,abs(val(0)))))\,0)+not(lte(abs(val(0))\,$(call LOUDNORM_AMP,-3)+1e-9))+eq(mod(n\,76800)\,30336)*lt(ld(0)\,$(call LOUDNORM_AMP,-3)-1e-3)|not(lte(abs(val(0)-2*val(1))\,1e-9)):c=same,asetnsamples=192000:p=0"
+FATE_AFILTER-$(call FILTERFRAMECRC, AEVALSRC AEVAL ARESAMPLE ASETNSAMPLES LOUDNORM PAN) += fate-filter-loudnorm-dual-mono fate-filter-loudnorm-limiter
+
+# with the measured values it is the same as volume
+LOUDNORM_MEASURED = loudnorm=I=-16:measured_I=-26:measured_thresh=-36
+fate-filter-loudnorm-second-pass: CMD = framecrc -auto_conversion_filters -lavfi "aevalsrc=0.05*sin(2*PI*1000*t)+0.02*sin(2*PI*313*t)|0.03*sin(2*PI*700*t):s=48000:d=4,asplit[a][b];[a]$(LOUDNORM_MEASURED):measured_TP=-20:measured_LRA=1[c];[b]volume=10dB:precision=double[d];[c][d]amerge,aeval=not(lte(abs(val(0)-val(2))\,1e-9))|not(lte(abs(val(1)-val(3))\,1e-9)):c=stereo,asetnsamples=48000:p=0"
+FATE_AFILTER-$(call FILTERFRAMECRC, AEVALSRC AEVAL AMERGE ARESAMPLE ASETNSAMPLES ASPLIT LOUDNORM VOLUME) += fate-filter-loudnorm-second-pass
+
+# only the first one keeps 48 kHz, the others break TP, LRA or linear
+LOUDNORM_RATE = aevalsrc=0.05*sin(2*PI*997*t):s=48000:d=0.1,$(LOUDNORM_MEASURED):$(1),volume=0
+fate-filter-loudnorm-second-pass-rate: CMD = framecrc -auto_conversion_filters -lavfi "$(call LOUDNORM_RATE,measured_TP=-20:measured_LRA=1);$(call LOUDNORM_RATE,measured_TP=-11:measured_LRA=1);$(call LOUDNORM_RATE,measured_TP=-20:measured_LRA=9);$(call LOUDNORM_RATE,measured_TP=-20:measured_LRA=1:linear=0)"
+FATE_AFILTER-$(call FILTERFRAMECRC, AEVALSRC ARESAMPLE LOUDNORM VOLUME) += fate-filter-loudnorm-second-pass-rate
+
 FATE_AFILTER-$(call ALLYES, LAVFI_INDEV AEVALSRC_FILTER SILENCEREMOVE_FILTER ARESAMPLE_FILTER) += fate-filter-silenceremove
 fate-filter-silenceremove: CMD = framecrc -auto_conversion_filters -f lavfi -i "aevalsrc=between(t\,1\,2)+between(t\,4\,5)+between(t\,7\,9):d=10:n=8192,silenceremove=start_periods=0:start_duration=0:start_threshold=0:stop_periods=-1:stop_duration=0:stop_threshold=-90dB:window=0:detection=avg"
+
+FATE_AFILTER-$(call ALLYES, AEVALSRC_FILTER ARESAMPLE_FILTER LOUDNORM_FILTER ASTATS_FILTER PCM_S16LE_ENCODER NULL_MUXER) += fate-filter-loudnorm-silence
+fate-filter-loudnorm-silence: CMD = run $(FFMPEG) -nostdin -hide_banner -filter_complex "aevalsrc=0:c=stereo:d=2:n=4096,loudnorm,astats" -c:a pcm_s16le -f null -
+fate-filter-loudnorm-silence: CMP = grep
+fate-filter-loudnorm-silence: REF = Number of NaNs: 0
 
 FATE_FILTER_STEREOTOOLS-$(call FRAMECRC) += fate-filter-stereotools
 FATE_AFILTER_SAMPLES-$(call FILTERDEMDECENCMUX, STEREOTOOLS ARESAMPLE, WAV, PCM_S16LE, PCM_S16LE, WAV) += $(FATE_FILTER_STEREOTOOLS-yes)
@@ -318,6 +354,13 @@ $(FATE_ASEGMENT): SRC = $(TARGET_PATH)/tests/data/asynth-44100-2.wav
 
 FATE_AFILTER-$(call FILTERDEMDECENCMUX, ASEGMENT, WAV, PCM_S16LE, PCM_S16LE, WAV) += $(FATE_ASEGMENT)
 
+# The 2500-sample boundary splits a frame after the first output closes.
+FATE_AFILTER-$(call FILTERFRAMECRC, AEVALSRC ASEGMENT ATRIM ARESAMPLE) += fate-filter-asegment-early-eof
+fate-filter-asegment-early-eof: CMD = framecrc -auto_conversion_filters -filter_complex "aevalsrc=mod(n\,127)/128:s=8000:d=0.5:n=1024,asegment=samples=2500[a0][b];[a0]atrim=end_sample=200[a]" -map "[a]" -map "[b]"
+# the last source frame is split across all four outputs
+FATE_AFILTER-$(call FILTERFRAMECRC, AEVALSRC ASEGMENT ARESAMPLE) += fate-filter-asegment-last-frame
+fate-filter-asegment-last-frame: CMD = framecrc -auto_conversion_filters -filter_complex "aevalsrc=mod(n\,127)/128:s=8000:d=0.5:n=1024,asegment=samples=3100|3400|3800[a][b][c][d]" -map "[a]" -map "[b]" -map "[c]" -map "[d]"
+
 FATE_FILTER_CHANNELMAP += fate-filter-channelmap-one-int
 fate-filter-channelmap-one-int: tests/data/filtergraphs/channelmap_one_int
 fate-filter-channelmap-one-int: SRC = $(TARGET_PATH)/tests/data/asynth-44100-6.wav
@@ -340,6 +383,73 @@ FATE_AFILTER-$(call FILTERDEMDECENCMUX, CHANNELSPLIT ASETNSAMPLES ARESAMPLE, WAV
 fate-filter-channelsplit: SRC = $(TARGET_PATH)/tests/data/asynth-44100-2.wav
 fate-filter-channelsplit: tests/data/asynth-44100-2.wav
 fate-filter-channelsplit: CMD = fmtstdout streamhash -auto_conversion_filters -i $(SRC) -filter_complex asetnsamples=n=1024:p=0,channelsplit
+
+# one output closes early, the other one still gets all 4000 samples
+FATE_AFILTER-$(call FILTERFRAMECRC, AEVALSRC CHANNELSPLIT ATRIM ARESAMPLE) += fate-filter-channelsplit-early-eof
+fate-filter-channelsplit-early-eof: CMD = framecrc -auto_conversion_filters -filter_complex "aevalsrc=0.25|0.5:s=8000:d=0.5,channelsplit[a0][b];[a0]atrim=end_sample=200[a]" -map "[a]" -map "[b]"
+FATE_AFILTER-$(call FILTERFRAMECRC, AEVALSRC ACROSSOVER ATRIM ARESAMPLE) += fate-filter-acrossover-early-eof
+fate-filter-acrossover-early-eof: CMD = framecrc -auto_conversion_filters -filter_complex "aevalsrc=0:s=8000:d=0.5,acrossover=split=1000[a0][b];[a0]atrim=end_sample=200[a]" -map "[a]" -map "[b]"
+
+# metadata=1 splits the input into 100 ms blocks, all 7 have to come out although the source has ended
+FATE_AFILTER-$(call FILTERFRAMECRC, AEVALSRC EBUR128 CROP ARESAMPLE) += fate-filter-ebur128-blocks
+fate-filter-ebur128-blocks: CMD = framecrc -auto_conversion_filters -filter_complex "aevalsrc=mod(n\,127)/128|mod(n\,113)/128:s=8000:d=0.7:n=5600,ebur128=video=1:metadata=1[v][a];[v]crop=16:16:0:0[b]" -map "[a]" -map "[b]"
+
+FATE_EARLY_EOF_APHASEMETER = $(addprefix fate-filter-aphasemeter-early-eof-, audio video)
+FATE_AFILTER-$(call FILTERFRAMECRC, AEVALSRC APHASEMETER ATRIM TRIM ARESAMPLE) += $(FATE_EARLY_EOF_APHASEMETER)
+$(FATE_EARLY_EOF_APHASEMETER): SRC_GRAPH = aevalsrc=mod(n\,127)/128|mod(n\,127)/128:s=8000:d=0.35:n=1024,aphasemeter=size=80x40
+fate-filter-aphasemeter-early-eof-audio: CMD = framecrc -auto_conversion_filters -filter_complex "$(SRC_GRAPH)[a0][b];[a0]atrim=end_sample=200[a]" -map "[a]" -map "[b]"
+fate-filter-aphasemeter-early-eof-video: CMD = framecrc -auto_conversion_filters -filter_complex "$(SRC_GRAPH)[a][v];[v]trim=end_frame=1[b]" -map "[a]" -map "[b]"
+
+# shorter than the 400 ms window, so the loudness in the picture does not depend on the samples
+FATE_EARLY_EOF_EBUR128 = $(addprefix fate-filter-ebur128-early-eof-, audio audio-blocks video)
+FATE_AFILTER-$(call FILTERFRAMECRC, AEVALSRC EBUR128 ATRIM TRIM ARESAMPLE) += $(FATE_EARLY_EOF_EBUR128)
+$(FATE_EARLY_EOF_EBUR128): SRC_GRAPH = aevalsrc=mod(n\,127)/128|mod(n\,127)/128:s=48000:d=0.35:n=$(BLOCK),ebur128=video=1
+fate-filter-ebur128-early-eof-audio: BLOCK = 4800
+fate-filter-ebur128-early-eof-audio-blocks fate-filter-ebur128-early-eof-video: BLOCK = 16800
+fate-filter-ebur128-early-eof-audio: CMD = framecrc -auto_conversion_filters -filter_complex "$(SRC_GRAPH)[b][a0];[a0]atrim=end_sample=200[a]" -map "[a]" -map "[b]"
+fate-filter-ebur128-early-eof-audio-blocks: CMD = framecrc -auto_conversion_filters -filter_complex "$(SRC_GRAPH):metadata=1[b][a0];[a0]atrim=end_sample=200[a]" -map "[a]" -map "[b]"
+fate-filter-ebur128-early-eof-video: CMD = framecrc -auto_conversion_filters -filter_complex "$(SRC_GRAPH)[v][a];[v]trim=end_frame=1[b]" -map "[a]" -map "[b]"
+
+# checks only that all 7 blocks have a loudness, also those after the end of the video
+FATE_AFILTER-$(call FILTERFRAMECRC, AEVALSRC EBUR128 AMETADATA CROP TRIM ARESAMPLE) += fate-filter-ebur128-video-metadata
+fate-filter-ebur128-video-metadata: CMD = framecrc -auto_conversion_filters -filter_complex "aevalsrc=mod(n\,127)/128|mod(n\,113)/128:s=8000:d=0.7:n=5600,ebur128=video=1:metadata=1[v][a0];[a0]ametadata=select:key=lavfi.r128.M[a];[v]crop=16:16:0:0,trim=end_frame=3[b]" -map "[a]" -map "[b]"
+
+# fps repeats the last picture until the end time of the video
+FATE_AFILTER-$(call FILTERFRAMECRC, AEVALSRC APHASEMETER FPS ARESAMPLE) += fate-filter-aphasemeter-eof-time
+fate-filter-aphasemeter-eof-time: CMD = framecrc -auto_conversion_filters -filter_complex "aevalsrc=0|0:s=8000:d=0.35:n=1024,aphasemeter=size=80x40[a][v];[v]fps=50[b]" -map "[a]" -map "[b]"
+FATE_AFILTER-$(call FILTERFRAMECRC, AEVALSRC EBUR128 FPS ARESAMPLE) += fate-filter-ebur128-eof-time
+fate-filter-ebur128-eof-time: CMD = framecrc -auto_conversion_filters -filter_complex "aevalsrc=0|0:s=8000:d=0.35:n=1024,ebur128=video=1[v][a];[v]fps=20[b]" -map "[a]" -map "[b]"
+
+# peak level of every 100 ms of a square wave, 0.5 is -6.02 dB
+FATE_DYNAUDNORM = $(addprefix fate-filter-dynaudnorm-, maxgain targetrms threshold threshold-limit channels correctdc altboundary overlap curve compress enable resize)
+FATE_AFILTER-$(call FILTERFRAMECRC, AEVALSRC DYNAUDNORM ARESAMPLE ASETNSAMPLES ASTATS AMETADATA ASENDCMD, NULL_MUXER) += $(FATE_DYNAUDNORM)
+$(FATE_DYNAUDNORM): SQUARE = (1-2*gte(mod(n\,16)\,8))
+$(FATE_DYNAUDNORM): LEVEL = $(SQUARE)*if(lt(t\,1)\,1/4\,1/16)
+$(FATE_DYNAUDNORM): STATS = Peak_level
+$(FATE_DYNAUDNORM): GRAPH = aevalsrc=$(LEVEL):s=8000:d=2:n=800$(COMMAND),dynaudnorm=f=100:g=5:p=0.5:m=100$(OPTS),aresample=osf=s16,asetnsamples=800,astats=metadata=1:reset=1:measure_perchannel=$(STATS):measure_overall=none,ametadata=print:file=-
+$(FATE_DYNAUDNORM): CMD = ffmpeg -auto_conversion_filters -filter_complex "$(GRAPH)" -c:a pcm_s16le -f null -
+fate-filter-dynaudnorm-maxgain: OPTS = :m=1.5
+fate-filter-dynaudnorm-targetrms: OPTS = :r=0.125
+# 0.6 s below the threshold, the middle of it stays at -24.08 dB
+fate-filter-dynaudnorm-threshold: LEVEL = $(SQUARE)*if(gte(t\,0.8)*lt(t\,1.4)\,1/16\,1/4)
+fate-filter-dynaudnorm-threshold: OPTS = :t=0.1
+fate-filter-dynaudnorm-threshold-limit: LEVEL = $(SQUARE)*if(gte(t\,0.8)*lt(t\,1.4)\,1/16\,3/4)
+fate-filter-dynaudnorm-threshold-limit: OPTS = :t=0.1
+fate-filter-dynaudnorm-channels: LEVEL = $(SQUARE)/4|$(SQUARE)/16
+fate-filter-dynaudnorm-channels: OPTS = :n=0:h=FR
+fate-filter-dynaudnorm-correctdc: LEVEL = $(SQUARE)/8+0.1
+fate-filter-dynaudnorm-correctdc: STATS = DC_offset+Peak_level
+fate-filter-dynaudnorm-correctdc: OPTS = :c=1
+fate-filter-dynaudnorm-altboundary: OPTS = :b=1
+fate-filter-dynaudnorm-overlap: OPTS = :o=0.5
+fate-filter-dynaudnorm-curve: OPTS = :v=p/2+0.125
+fate-filter-dynaudnorm-compress: OPTS = :s=1
+fate-filter-dynaudnorm-enable: OPTS = :enable=lt(t\,1.5)
+# a smaller window has to drop its old weights
+fate-filter-dynaudnorm-resize: LEVEL = $(SQUARE)*if(lt(t\,0.8)\,1/4\,1/16)
+fate-filter-dynaudnorm-resize: OPTS = :g=9
+fate-filter-dynaudnorm-resize: COMMAND = ,asendcmd=c=1 dynaudnorm g 3
+fate-filter-dynaudnorm-resize: CMD = run $(FFMPEG) -nostdin -auto_conversion_filters -filter_complex "$(GRAPH)" -c:a pcm_s16le -f null -
 
 FATE_AFILTER-$(call FILTERDEMDECENCMUX, JOIN ARESAMPLE, WAV, PCM_S16LE, PCM_S16LE, PCM_S16LE) += fate-filter-join
 fate-filter-join: SRC1 = $(TARGET_PATH)/tests/data/asynth-44100-2.wav
@@ -453,7 +563,7 @@ fate-filter-amovie-seek-discontinuity: AMOVIE_OPTS = :discontinuity=1
 $(FATE_FILTER_AMOVIE_SEEK): SRC = $(TARGET_SAMPLES)/wav/200828-005.wav
 $(FATE_FILTER_AMOVIE_SEEK): REF = $(SRC_PATH)/tests/ref/fate/filter-amovie-seek
 $(FATE_FILTER_AMOVIE_SEEK): CMD = framecrc -f lavfi -i "amovie='$(SRC)':sp=12.1$(AMOVIE_OPTS)"
-FATE_AFILTER_SAMPLES-$(call FILTERDEMDEC, AMOVIE, WAV, PCM_S16LE) += $(FATE_FILTER_AMOVIE_SEEK)
+FATE_AFILTER_SAMPLES-$(call FILTERDEMDEC, AMOVIE, WAV, PCM_S16LE, LAVFI_INDEV) += $(FATE_FILTER_AMOVIE_SEEK)
 
 fate-filter-aloop: CMD = framecrc -filter_complex "sine=r=48000:f=480:d=4,aloop=loop=4:start=48000:size=48000,asetnsamples=9600"
 FATE_AFILTER-$(call ALLYES, SINE_FILTER ALOOP_FILTER ASETNSAMPLES_FILTER PCM_S16LE_ENCODER FRAMECRC_MUXER PIPE_PROTOCOL) += fate-filter-aloop
@@ -495,8 +605,8 @@ fate-filter-headphone-multich-200ch: CMD = framecrc -auto_conversion_filters -fi
 FATE_AFILTER-$(call FILTERFRAMECRC, ARESAMPLE AEVALSRC ANULLSRC HEADPHONE) += $(FATE_FILTER_HEADPHONE)
 
 FATE_AFILTER_API-$(CONFIG_AMIX_FILTER) += fate-filter-amix-pts
-fate-filter-amix-pts: libavfilter/tests/amix$(EXESUF)
-fate-filter-amix-pts: CMD = run libavfilter/tests/amix$(EXESUF)
+fate-filter-amix-pts: $(APITESTSDIR)/api-filter-amix-test$(EXESUF)
+fate-filter-amix-pts: CMD = run $(APITESTSDIR)/api-filter-amix-test$(EXESUF)
 
 # tdi and di differ only by rounding, far less than half an s16 step
 fate-filter-biquads-tdi-mix: CMD = framecrc -auto_conversion_filters -filter_complex "sine=f=440:r=48000:d=0.2,aformat=dblp,asplit[a][b];[a]lowpass=a=di:mix=0.7[x];[b]lowpass=a=tdi:mix=0.7[y];[x][y]amerge,aeval=not(lte(abs(val(0)-val(1))\,1/65536)):c=mono,aformat=s16"

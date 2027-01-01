@@ -29,7 +29,8 @@ FATE_VCODEC-$(call ENCDEC, VC2 DIRAC, MOV) += vc2-420p
 FATE_VCODEC_SCALE-$(call ENCDEC, VC2 DIRAC, MOV) += vc2-420p10 vc2-420p12 \
                                                     vc2-422p vc2-422p10 vc2-422p12 \
                                                     vc2-444p vc2-444p10 vc2-444p12 \
-                                                    vc2-thaar vc2-t5_3
+                                                    vc2-thaar vc2-t5_3 \
+                                                    vc2-depth5 vc2-80x64
 fate-vsynth1-vc2-4%:             FMT      = mov
 fate-vsynth1-vc2-4%:             ENCOPTS = -pix_fmt yuv$(@:fate-vsynth1-vc2-%=%) \
                                            -c:v vc2 -frames 5 -strict -1
@@ -39,6 +40,11 @@ fate-vsynth2-vc2-4%:             ENCOPTS = -pix_fmt yuv$(@:fate-vsynth2-vc2-%=%)
 fate-vsynth_lena-vc2-4%:         FMT      = mov
 fate-vsynth_lena-vc2-4%:         ENCOPTS = -pix_fmt yuv$(@:fate-vsynth_lena-vc2-%=%) \
                                            -c:v vc2 -frames 5 -strict -1
+
+fate-vsynth%-vc2-depth5:         FMT     = mov
+fate-vsynth%-vc2-depth5:         ENCOPTS = -pix_fmt yuv422p10 -c:v vc2 -frames 5 -strict -1 -wavelet_depth 5
+fate-vsynth%-vc2-80x64:          FMT     = mov
+fate-vsynth%-vc2-80x64:          ENCOPTS = -s 80x64 -pix_fmt yuv422p -c:v vc2 -frames 5 -strict -1 -wavelet_depth 4
 
 fate-vsynth1-vc2-t%:             FMT     = mov
 fate-vsynth1-vc2-t%:             ENCOPTS = -pix_fmt yuv422p10 -c:v vc2 -frames 5 -strict -1 -wavelet_type $(@:fate-vsynth1-vc2-t%=%)
@@ -496,6 +502,10 @@ fate-vsynth%-speedhq-444p:       ENCOPTS = -pix_fmt yuv444p
 FATE_VCODEC_SCALE-$(call ENCDEC, SVQ1, MOV)   += svq1
 fate-vsynth%-svq1:               ENCOPTS = -qscale 3 -pix_fmt yuv410p
 fate-vsynth%-svq1:               FMT     = mov
+
+FATE_FFMPEG-$(call TRANSCODE, SVQ1, MOV, LAVFI_INDEV WRAPPED_AVFRAME_DECODER TESTSRC2_FILTER FORMAT_FILTER SCALE_FILTER) += fate-svq1-non-mod4-chroma
+fate-svq1-non-mod4-chroma: CMD = transcode lavfi "testsrc2=size=66x66:rate=25" mov \
+    "-vf scale -pix_fmt yuv410p -c:v svq1 -qscale 3 -frames:v 4" "-c:v rawvideo"
 
 FATE_VCODEC_SCALE-$(call ENCDEC, R210, AVI)   += r210
 

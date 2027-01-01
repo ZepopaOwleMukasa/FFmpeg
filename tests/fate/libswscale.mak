@@ -66,6 +66,21 @@ $(FATE_SWS_YUV2RGB_ODD): DST_FMT = $(word 6,$(subst -, ,$(@)))
 $(FATE_SWS_YUV2RGB_ODD): CMD = framecrc -lavfi testsrc2=s=40x8:r=1,format=$(SRC_FMT),crop=39:8:0:0:exact=1,scale,format=$(DST_FMT) -frames:v 1
 fate-sws-yuv2rgb-odd: $(FATE_SWS_YUV2RGB_ODD)
 
+# Alternate 32-bit RGB (ABGR/ARGB) to 15/16-bit RGB unscaled conversions.
+FATE_SWS_ALT32_TO_RGB16 = fate-sws-alt32-abgr-rgb565le \
+                          fate-sws-alt32-abgr-bgr565le \
+                          fate-sws-alt32-abgr-rgb555le \
+                          fate-sws-alt32-abgr-bgr555le \
+                          fate-sws-alt32-argb-rgb565le \
+                          fate-sws-alt32-argb-bgr565le \
+                          fate-sws-alt32-argb-rgb555le \
+                          fate-sws-alt32-argb-bgr555le
+FATE_LIBSWSCALE_FFMPEG-$(call FILTERFRAMECRC, RGBTESTSRC SCALE FORMAT) += $(FATE_SWS_ALT32_TO_RGB16)
+$(FATE_SWS_ALT32_TO_RGB16): SRC_FMT = $(word 4,$(subst -, ,$(@)))
+$(FATE_SWS_ALT32_TO_RGB16): DST_FMT = $(word 5,$(subst -, ,$(@)))
+$(FATE_SWS_ALT32_TO_RGB16): CMD = framecrc -lavfi rgbtestsrc=s=16x4:r=1,format=$(SRC_FMT),scale=flags=neighbor+bitexact,format=$(DST_FMT) -frames:v 1
+fate-sws-alt32-to-rgb16: $(FATE_SWS_ALT32_TO_RGB16)
+
 SWS_UNSTABLE_BACKENDS-yes                            += c memcpy
 ifeq ($(ARCH_X86_64),yes)
 SWS_UNSTABLE_BACKENDS-$(HAVE_X86ASM)                 += x86
@@ -164,15 +179,18 @@ ifeq ($(HAVE_INT128),yes)
 FATE_LIBSWSCALE += $(FATE_SWS_UOPS_MACROS)
 endif
 
+# Set EXHAUSTIVE=1 to enumerate every combination of options (very slow)
+SWS_UOPS_MACROS_FLAGS = $(if $(filter-out 0,$(EXHAUSTIVE)),-exhaustive)
+
 # Disable on bigendian because it would result in a different iteration order
 # (and thus output) due to sorting by memcmp() on the parameters struct.
 fate-sws-uops-macros-c: libswscale/uops_macros_gen$(EXESUF)
 fate-sws-uops-macros-c: REF = $(SRC_PATH)/libswscale/uops_macros.h
-fate-sws-uops-macros-c: CMD = run libswscale/uops_macros_gen$(EXESUF)
+fate-sws-uops-macros-c: CMD = run libswscale/uops_macros_gen$(EXESUF) $(SWS_UOPS_MACROS_FLAGS)
 
 fate-sws-uops-macros-x86: libswscale/uops_macros_gen$(EXESUF)
 fate-sws-uops-macros-x86: REF = $(SRC_PATH)/libswscale/x86/uops_macros.h
-fate-sws-uops-macros-x86: CMD = run libswscale/uops_macros_gen$(EXESUF) -backend x86 \
+fate-sws-uops-macros-x86: CMD = run libswscale/uops_macros_gen$(EXESUF) -backend x86 $(SWS_UOPS_MACROS_FLAGS) \
                                 -nasm $(TARGET_PATH)/tests/data/fate/sws-uops-macros-x86.asm
 
 # Generated together with fate-sws-uops-macros-x86, since enumeration is slow

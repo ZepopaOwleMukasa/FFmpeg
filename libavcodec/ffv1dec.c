@@ -107,6 +107,7 @@ static int decode_plane(FFV1Context *f, FFV1SliceContext *sc,
     int x, y;
     int16_t *sample[2];
     int bits;
+    int out_w = w, out_h = h;
     unsigned mask;
 
     if (sc->remap) {
@@ -118,6 +119,26 @@ static int decode_plane(FFV1Context *f, FFV1SliceContext *sc,
         bits = f->avctx->bits_per_raw_sample;
     }
 
+    /*
+     * Before v4.3, FFv1 could have chroma samples split between adjacent
+     * slices. We trim from the right and bottom edges of the slices where these
+     * chroma samples are shared.
+     *
+     * It prevents redundant writing in serialized decoding, but more
+     * importantly data races with slice threading.
+     */
+    if (f->combined_version <= 0x40002 && f->chroma_planes && plane_index == 1) {
+        const int x0 = sc->slice_x,
+                  y0 = sc->slice_y,
+                  x1 = sc->slice_x + sc->slice_width,
+                  y1 = sc->slice_y + sc->slice_height,
+                  hshift = f->chroma_h_shift,
+                  vshift = f->chroma_v_shift;
+
+        out_w = x1 < f->width  ? (x1 >> hshift) - (x0 >> hshift) : w;
+        out_h = y1 < f->height ? (y1 >> vshift) - (y0 >> vshift) : h;
+    }
+
     sample[0] = sc->sample_buffer + 3;
     sample[1] = sc->sample_buffer + w + 6 + 3;
 
@@ -126,10 +147,11 @@ static int decode_plane(FFV1Context *f, FFV1SliceContext *sc,
     memset(sc->sample_buffer, 0, 2 * (w + 6) * sizeof(*sc->sample_buffer));
 
     for (y = 0; y < h; y++) {
-        int16_t *temp = sample[0]; // FIXME: try a normal buffer
+        // Skip writing overlapping samples, but still decode them to leave the
+        // bitstream in the expected state at the end of the function.
+        const int store_w = y < out_h ? out_w : 0;
 
-        sample[0] = sample[1];
-        sample[1] = temp;
+        FFSWAP(int16_t *, sample[0], sample[1]);
 
         sample[1][-1] = sample[0][0];
         sample[0][w]  = sample[0][w - 1];
@@ -141,7 +163,7 @@ static int decode_plane(FFV1Context *f, FFV1SliceContext *sc,
             if (sc->remap)
                 for (x = 0; x < w; x++)
                     sample[1][x] = sc->fltmap[remap_index][sample[1][x] & mask];
-            for (x = 0; x < w; x++)
+            for (x = 0; x < store_w; x++)
                 src[x*pixel_stride + stride * y] = sample[1][x];
         } else {
             int ret = decode_line(f, sc, gb, w, sample, plane_index, bits, ac);
@@ -150,22 +172,22 @@ static int decode_plane(FFV1Context *f, FFV1SliceContext *sc,
 
             if (sc->remap) {
                 if (f->packed_at_lsb || f->avctx->bits_per_raw_sample == 16) {
-                    for (x = 0; x < w; x++) {
+                    for (x = 0; x < store_w; x++) {
                         ((uint16_t*)(src + stride*y))[x*pixel_stride] = sc->fltmap[remap_index][sample[1][x] & mask];
                     }
                 } else {
-                    for (x = 0; x < w; x++) {
+                    for (x = 0; x < store_w; x++) {
                         int v = sc->fltmap[remap_index][sample[1][x] & mask];
                         ((uint16_t*)(src + stride*y))[x*pixel_stride] = v << (16 - f->avctx->bits_per_raw_sample) | v >> (2 * f->avctx->bits_per_raw_sample - 16);
                     }
                 }
             } else {
                 if (f->packed_at_lsb || f->avctx->bits_per_raw_sample == 16) {
-                    for (x = 0; x < w; x++) {
+                    for (x = 0; x < store_w; x++) {
                         ((uint16_t*)(src + stride*y))[x*pixel_stride] = sample[1][x];
                     }
                 } else {
-                    for (x = 0; x < w; x++) {
+                    for (x = 0; x < store_w; x++) {
                         ((uint16_t*)(src + stride*y))[x*pixel_stride] = sample[1][x] << (16 - f->avctx->bits_per_raw_sample) | ((uint16_t **)sample)[1][x] >> (2 * f->avctx->bits_per_raw_sample - 16);
                     }
                 }
@@ -234,6 +256,11 @@ static int decode_slice_header(const FFV1Context *f,
     if (f->version > 3) {
         sc->slice_reset_contexts = get_rac(c, state);
         sc->slice_coding_mode = ff_ffv1_get_symbol(c, state, 0);
+        if (sc->slice_coding_mode > 1U) {
+            av_log(f->avctx, AV_LOG_ERROR, "unsupported slice_coding_mode %d\n",
+                   sc->slice_coding_mode);
+            return AVERROR_INVALIDDATA;
+        }
         if (sc->slice_coding_mode != 1 && f->colorspace != 0) {
             sc->slice_rct_by_coef = ff_ffv1_get_symbol(c, state, 0);
             sc->slice_rct_ry_coef = ff_ffv1_get_symbol(c, state, 0);
@@ -245,7 +272,9 @@ static int decode_slice_header(const FFV1Context *f,
         if (f->combined_version >= 0x40004) {
             sc->remap = ff_ffv1_get_symbol(c, state, 0);
             if (sc->remap > 2U ||
-                sc->remap && !f->flt) {
+                sc->remap && !f->flt ||
+                sc->remap && f->colorspace && f->avctx->bits_per_raw_sample <= 8 ||
+                sc->remap && f->bayer) {
                 av_log(f->avctx, AV_LOG_ERROR, "unsupported remap %d\n", sc->remap);
                 return AVERROR_INVALIDDATA;
             }
@@ -255,6 +284,11 @@ static int decode_slice_header(const FFV1Context *f,
         if (!sc->remap) {
             av_log(f->avctx, AV_LOG_ERROR, "unsupported remap\n");
             return AVERROR_INVALIDDATA;
+        }
+        if (f->ac == AC_GOLOMB_RICE &&
+            sc->slice_width * (int64_t)sc->slice_height > 1 << 18) {
+            av_log(f->avctx, AV_LOG_ERROR, "Slices larger than 262144 pixels are not supported with 32bit floats and the Golomb-Rice coder\n");
+            return AVERROR_PATCHWELCOME;
         }
     }
 
@@ -303,11 +337,11 @@ static int decode_remap(FFV1Context *f, FFV1SliceContext *sc)
         const size_t fltmap_ceil = 1ULL << av_ceil_log2(pixel_num);
 
         if (f->avctx->bits_per_raw_sample == 32) {
-            av_fast_malloc(&sc->fltmap32[p], &sc->fltmap32_size[p], fltmap_ceil * sizeof(*sc->fltmap32[p]));
+            av_fast_mallocz(&sc->fltmap32[p], &sc->fltmap32_size[p], fltmap_ceil * sizeof(*sc->fltmap32[p]));
             if (!sc->fltmap32[p])
                 return AVERROR(ENOMEM);
         } else {
-            av_fast_malloc(&sc->fltmap[p]  , &sc->fltmap_size[p]  , fltmap_ceil * sizeof(*sc->fltmap[p]));
+            av_fast_mallocz(&sc->fltmap[p]  , &sc->fltmap_size[p]  , fltmap_ceil * sizeof(*sc->fltmap[p]));
             if (!sc->fltmap[p])
                 return AVERROR(ENOMEM);
         }
@@ -391,10 +425,8 @@ static int decode_bayer_frame(FFV1Context *f, FFV1SliceContext *sc,
     for (y = 0; y < h; y += 2) {
         for (p = 0; p < 4; p++) {
             int ret;
-            TYPE *temp = sample[p][0]; // FIXME: try a normal buffer
 
-            sample[p][0] = sample[p][1];
-            sample[p][1] = temp;
+            FFSWAP(TYPE *, sample[p][0], sample[p][1]);
 
             sample[p][1][-1]= sample[p][0][0  ];
             sample[p][0][ w]= sample[p][0][w-1];
@@ -441,7 +473,6 @@ static int decode_slice(AVCodecContext *c, void *arg)
     AVFrame * const p = f->picture.f;
     const int      si = sc - f->slices;
     GetBitContext gb;
-    int ac = f->ac || sc->slice_coding_mode == 1;
 
     if (!f->key_frame && f->last_picture.f)
         ff_progress_frame_await(&f->last_picture, si);
@@ -461,6 +492,7 @@ static int decode_slice(AVCodecContext *c, void *arg)
             return AVERROR_INVALIDDATA;
         }
     }
+    int ac = f->ac || sc->slice_coding_mode == 1;
     if ((ret = ff_ffv1_init_slice_state(f, sc)) < 0)
         return ret;
     if (f->key_frame || sc->slice_reset_contexts) {
@@ -717,6 +749,8 @@ static int find_next_slice(AVCodecContext *avctx,
 
     if (buf_end - buf < v) {
         av_log(avctx, AV_LOG_ERROR, "Slice pointer chain broken\n");
+        if (!f->key_frame && f->last_picture.f)
+            ff_progress_frame_await(&f->last_picture, INT_MAX);
         ff_progress_frame_report(&f->picture, INT_MAX);
         return AVERROR_INVALIDDATA;
     }
@@ -884,7 +918,7 @@ static int decode_slices(AVCodecContext *avctx, RangeCoder c,
             p->flags &= ~AV_FRAME_FLAG_INTERLACED;
         }
         if (av_image_check_sar(f->width, f->height, sar) < 0) {
-            av_log(f->avctx, AV_LOG_WARNING, "ignoring invalid SAR: %u/%u\n",
+            av_log(f->avctx, AV_LOG_WARNING, "ignoring invalid SAR: %d/%d\n",
                    sar.num, sar.den);
             sar = (AVRational){ 0, 1 };
         }
@@ -908,9 +942,6 @@ static int decode_frame(AVCodecContext *avctx, AVFrame *rframe,
     ff_progress_frame_unref(&f->last_picture);
     av_refstruct_unref(&f->hwaccel_last_picture_private);
 
-    FFSWAP(ProgressFrame, f->picture, f->last_picture);
-    FFSWAP(void *, f->hwaccel_picture_private, f->hwaccel_last_picture_private);
-
     f->avctx = avctx;
     f->frame_damaged = 0;
 
@@ -928,10 +959,13 @@ static int decode_frame(AVCodecContext *avctx, AVFrame *rframe,
     if (avctx->hwaccel)
         hwaccel = ffhwaccel(avctx->hwaccel);
 
-    ret = ff_progress_frame_get_buffer(avctx, &f->picture,
+    ret = ff_progress_frame_get_buffer(avctx, &f->last_picture,
                                        AV_GET_BUFFER_FLAG_REF);
     if (ret < 0)
         return ret;
+
+    FFSWAP(ProgressFrame, f->picture, f->last_picture);
+    FFSWAP(void *, f->hwaccel_picture_private, f->hwaccel_last_picture_private);
 
     ret = ff_hwaccel_frame_priv_alloc(avctx, &f->hwaccel_picture_private);
     if (ret < 0)
